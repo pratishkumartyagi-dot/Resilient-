@@ -138,6 +138,8 @@ export interface AppState {
   selectedDatabases: string[];
   geminiApiKey: string;
   groqApiKey: string;
+  medgemmaEndpoint: string;
+  medgemmaApiKey: string;
   srStudyTypeCategory: "systematic" | "meta" | null;
   dedupPapers: Paper[];
   filteredPapers: Paper[];
@@ -224,6 +226,8 @@ type Action =
   | { type: "SET_SELECTED_PAPERS"; payload: Paper[] }
   | { type: "SET_GEMINI_KEY"; payload: string }
   | { type: "SET_GROQ_KEY"; payload: string }
+  | { type: "SET_MEDGEMMA_ENDPOINT"; payload: string }
+  | { type: "SET_MEDGEMMA_KEY"; payload: string }
   | { type: "SET_SYSTEMATIC_STEP"; payload: number }
   | { type: "SET_SR_CATEGORY"; payload: "systematic" | "meta" | null }
   | { type: "SET_DEDUP_PAPERS"; payload: any[] }
@@ -333,6 +337,8 @@ const initialState: AppState = {
   ],
   geminiApiKey: "",
   groqApiKey: "",
+  medgemmaEndpoint: "",
+  medgemmaApiKey: "",
   srStudyTypeCategory: null,
   dedupPapers: [],
   filteredPapers: [],
@@ -560,6 +566,10 @@ function appReducer(state: AppState, action: Action): AppState {
       return { ...state, geminiApiKey: action.payload };
     case "SET_GROQ_KEY":
       return { ...state, groqApiKey: action.payload };
+    case "SET_MEDGEMMA_ENDPOINT":
+      return { ...state, medgemmaEndpoint: action.payload };
+    case "SET_MEDGEMMA_KEY":
+      return { ...state, medgemmaApiKey: action.payload };
     case "SET_SYSTEMATIC_STEP":
       return { ...state, systematicStep: action.payload };
     case "SET_SR_CATEGORY":
@@ -662,8 +672,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Gemini/Groq quota automatically falls back to the other provider and then
   // to the local in-browser model.
   React.useEffect(() => {
-    configureAiKeys({ gemini: state.geminiApiKey, groq: state.groqApiKey });
-  }, [state.geminiApiKey, state.groqApiKey]);
+    configureAiKeys({
+      gemini: state.geminiApiKey,
+      groq: state.groqApiKey,
+      medgemma: state.medgemmaEndpoint ? { endpoint: state.medgemmaEndpoint, apiKey: state.medgemmaApiKey || undefined } : undefined,
+    });
+  }, [state.geminiApiKey, state.groqApiKey, state.medgemmaEndpoint, state.medgemmaApiKey]);
 
   return (
     <AppContext.Provider value={{ state, dispatch }}>

@@ -7,7 +7,7 @@ export interface AICallOptions {
   searchEnabled?: boolean;
 }
 
-export type AiProviderName = "gemini" | "groq" | "local";
+export type AiProviderName = "gemini" | "groq" | "local" | "medgemma";
 
 export interface AiFallbackEvent {
   /** Provider whose output was actually used. */
@@ -58,9 +58,10 @@ export function isProviderExhausted(error: unknown): boolean {
 // Provider registry + fallback bookkeeping
 // ---------------------------------------------------------------------------
 
-interface AiKeys {
+export interface AiKeys {
   gemini?: string;
   groq?: string;
+  medgemma?: { endpoint: string; apiKey?: string };
 }
 
 let registeredKeys: AiKeys = {};
@@ -70,7 +71,7 @@ let registeredKeys: AiKeys = {};
  * provider can be replaced by the other one (and finally by the local model).
  */
 export function configureAiKeys(keys: AiKeys): void {
-  registeredKeys = { ...keys };
+  registeredKeys = { ...registeredKeys, ...keys };
 }
 
 /** Providers that recently ran out of quota are skipped for a while. */
@@ -90,10 +91,10 @@ function markExhausted(provider: AiProviderName): void {
 }
 
 export function getAiProviderStatus(): Record<AiProviderName, "ok" | "exhausted" | "unknown"> {
-  const status: Record<AiProviderName, "ok" | "exhausted" | "unknown"> = { gemini: "unknown", groq: "unknown", local: "ok" };
-  for (const provider of ["gemini", "groq"] as const) {
+  const status: Record<AiProviderName, "ok" | "exhausted" | "unknown"> = { gemini: "unknown", groq: "unknown", local: "ok", medgemma: "unknown" };
+  for (const provider of ["gemini", "groq", "medgemma"] as const) {
     if (isCoolingDown(provider)) status[provider] = "exhausted";
-    else if (registeredKeys[provider]) status[provider] = "ok";
+    else if (provider === "medgemma" ? registeredKeys.medgemma?.endpoint : registeredKeys[provider]) status[provider] = "ok";
   }
   return status;
 }
@@ -125,7 +126,7 @@ function emitFallback(event: AiFallbackEvent): void {
 // URL). A hardcoded "http://localhost:3000" breaks the preview whenever the
 // dev/prod server runs on any other port.
 
-async function postChat(provider: "gemini" | "groq", apiKey: string, prompt: string, options?: AICallOptions): Promise<{ content: string; searchPerformed: boolean }> {
+async function postChat(provider: "gemini" | "groq" | "medgemma", apiKey: string, prompt: string, options?: AICallOptions): Promise<{ content: string; searchPerformed: boolean }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
   let res: Response;
@@ -153,7 +154,7 @@ async function postChat(provider: "gemini" | "groq", apiKey: string, prompt: str
 
 /** Raw provider call — no fallback. Used for key testing. */
 async function callProvider(
-  provider: "gemini" | "groq",
+  provider: "gemini" | "groq" | "medgemma",
   apiKey: string,
   prompt: string,
   options?: AICallOptions
@@ -235,7 +236,7 @@ export async function callAiWithFallback(
   options?: AICallOptions,
   config?: FallbackOptions
 ): Promise<string> {
-  const order: AiProviderName[] = config?.order ?? ["gemini", "groq", "local"];
+  const order: AiProviderName[] = config?.order ?? ["gemini", "groq", "medgemma", "local"];
   const keys: AiKeys = { ...registeredKeys, ...(config?.keys || {}) };
   const failures: Array<{ provider: AiProviderName; error: AiProviderError }> = [];
 
@@ -254,6 +255,12 @@ export async function callAiWithFallback(
         content = await callProvider("gemini", keys.gemini || "", prompt, options);
       } else if (provider === "groq") {
         content = await callProvider("groq", keys.groq || "", prompt, options);
+      } else if (provider === "medgemma") {
+        const medgemmaConfig = keys.medgemma;
+        if (!medgemmaConfig?.endpoint) {
+          throw new AiProviderError("medgemma", "MedGemma endpoint not configured");
+        }
+        content = await callProvider("medgemma", JSON.stringify(medgemmaConfig), prompt, options);
       } else {
         content = await callDeepSeekWithTimeout(prompt, LOCAL_MODEL_TIMEOUT_MS, options);
       }
@@ -294,7 +301,7 @@ export async function callAiWithFallback(
 
 /**
  * Gemini call. If Gemini fails (most often: the quota is used up) the request
- * is served by Groq and finally by the local in-browser model.
+ * is served by Groq, then MedGemma, and finally by the local in-browser model.
  */
 export async function callGemini(apiKey: string, prompt: string, options?: AICallOptions): Promise<string> {
   try {
@@ -303,8 +310,9 @@ export async function callGemini(apiKey: string, prompt: string, options?: AICal
     const providerError =
       error instanceof AiProviderError ? error : new AiProviderError("gemini", error instanceof Error ? error.message : String(error));
     if (providerError.exhausted) markExhausted("gemini");
-    const backupOrder: AiProviderName[] = ["groq", "local"];
+    const backupOrder: AiProviderName[] = ["groq", "medgemma", "local"];
     if (!registeredKeys.groq) backupOrder.splice(0, 1);
+    if (!registeredKeys.medgemma?.endpoint) backupOrder.splice(backupOrder.indexOf("medgemma"), 1);
     try {
       const content = await callAiWithFallback(prompt, options, { order: backupOrder });
       emitFallback({
@@ -321,7 +329,7 @@ export async function callGemini(apiKey: string, prompt: string, options?: AICal
   }
 }
 
-/** Groq call, with the same backup chain (Groq -> Gemini -> local). */
+/** Groq call, with the same backup chain (Groq -> Gemini -> MedGemma -> local). */
 export async function callGroq(apiKey: string, prompt: string, options?: AICallOptions): Promise<string> {
   try {
     return await callProvider("groq", apiKey, prompt, options);
@@ -329,8 +337,9 @@ export async function callGroq(apiKey: string, prompt: string, options?: AICallO
     const providerError =
       error instanceof AiProviderError ? error : new AiProviderError("groq", error instanceof Error ? error.message : String(error));
     if (providerError.exhausted) markExhausted("groq");
-    const backupOrder: AiProviderName[] = ["gemini", "local"];
+    const backupOrder: AiProviderName[] = ["gemini", "medgemma", "local"];
     if (!registeredKeys.gemini) backupOrder.splice(0, 1);
+    if (!registeredKeys.medgemma?.endpoint) backupOrder.splice(backupOrder.indexOf("medgemma"), 1);
     try {
       const content = await callAiWithFallback(prompt, options, { order: backupOrder });
       emitFallback({
@@ -373,5 +382,46 @@ export async function testDeepSeekKey(): Promise<{ ok: boolean; error?: string }
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Unknown error" };
+  }
+}
+
+export async function testMedGemmaKey(endpoint: string, apiKey?: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const config = { endpoint, apiKey };
+    await callProvider("medgemma", JSON.stringify(config), "Hello, this is a test message. Please respond with OK.");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Unknown error" };
+  }
+}
+
+/**
+ * Direct MedGemma call. Uses an OpenAI-compatible endpoint (vLLM, Ollama, Vertex AI, etc.).
+ * Falls back to Groq -> Gemini -> local if the endpoint fails.
+ */
+export async function callMedGemma(endpoint: string, apiKey: string | undefined, prompt: string, options?: AICallOptions): Promise<string> {
+  try {
+    const config = { endpoint, apiKey };
+    return await callProvider("medgemma", JSON.stringify(config), prompt, options);
+  } catch (error) {
+    const providerError =
+      error instanceof AiProviderError ? error : new AiProviderError("medgemma", error instanceof Error ? error.message : String(error));
+    if (providerError.exhausted) markExhausted("medgemma");
+    const backupOrder: AiProviderName[] = ["groq", "gemini", "local"];
+    if (!registeredKeys.groq) backupOrder.splice(0, 1);
+    if (!registeredKeys.gemini) backupOrder.splice(backupOrder.indexOf("gemini"), 1);
+    try {
+      const content = await callAiWithFallback(prompt, options, { order: backupOrder });
+      emitFallback({
+        provider: backupOrder.find((p) => p !== "local") || "local",
+        failedProvider: "medgemma",
+        reason: providerError.message,
+        exhausted: providerError.exhausted,
+        at: Date.now(),
+      });
+      return content;
+    } catch {
+      throw providerError;
+    }
   }
 }

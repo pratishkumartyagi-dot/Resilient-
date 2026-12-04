@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { provider, prompt, apiKey, test = false, searchQuery, searchEnabled = false } = body as {
-      provider: "gemini" | "groq";
+      provider: "gemini" | "groq" | "medgemma";
       prompt: string;
       apiKey: string;
       test?: boolean;
@@ -130,6 +130,48 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Groq returned empty content" }, { status: 502 });
       }
       return NextResponse.json({ content: groqContent, searchPerformed });
+    }
+
+    if (provider === "medgemma") {
+      // apiKey is a JSON string containing { endpoint: string, apiKey?: string }
+      let medgemmaConfig: { endpoint: string; apiKey?: string };
+      try {
+        medgemmaConfig = JSON.parse(apiKey);
+      } catch {
+        return NextResponse.json({ error: "Invalid MedGemma configuration: apiKey must be JSON with endpoint and optional apiKey" }, { status: 400 });
+      }
+
+      const { endpoint, apiKey: medgemmaApiKey } = medgemmaConfig;
+      if (!endpoint) {
+        return NextResponse.json({ error: "MedGemma endpoint not configured" }, { status: 400 });
+      }
+
+      // Use OpenAI-compatible chat completions format (works with vLLM, Ollama, Vertex AI, etc.)
+      const medgemmaRes = await fetchWithTimeout(`${endpoint.replace(/\/$/, "")}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(medgemmaApiKey ? { Authorization: `Bearer ${medgemmaApiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: "medgemma", // Model name is typically ignored by vLLM/Ollama but required by OpenAI format
+          messages: [{ role: "user", content: finalPrompt }],
+          temperature: 0.7,
+          max_tokens: 4096,
+        }),
+      });
+
+      if (!medgemmaRes.ok) {
+        const text = await medgemmaRes.text();
+        return NextResponse.json({ error: `MedGemma API error: ${medgemmaRes.status} — ${text}` }, { status: medgemmaRes.status });
+      }
+
+      const medgemmaData = await medgemmaRes.json();
+      const medgemmaContent = medgemmaData?.choices?.[0]?.message?.content;
+      if (!medgemmaContent) {
+        return NextResponse.json({ error: "MedGemma returned empty content" }, { status: 502 });
+      }
+      return NextResponse.json({ content: medgemmaContent, searchPerformed });
     }
 
     return NextResponse.json({ error: `Unsupported provider: ${provider}` }, { status: 400 });

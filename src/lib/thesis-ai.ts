@@ -1,10 +1,10 @@
-import { callAiWithFallback, type AICallOptions, type AiProviderName } from "@/lib/ai";
+import { callAiWithFallback, type AICallOptions, type AiProviderName, type AiKeys } from "@/lib/ai";
 import { fetchRealPapersWithCounts, type Paper } from "@/lib/database-apis";
 import { formatVancouverReference } from "@/lib/references";
 import type { ThesisPaper } from "@/lib/thesis-types";
 import { LEVEL_WORD_RANGES } from "@/lib/thesis-types";
 
-export type ThesisAiProvider = "gemini" | "groq" | "qwen" | "mlc";
+export type ThesisAiProvider = "gemini" | "groq" | "medgemma" | "qwen" | "mlc";
 
 // ---------------------------------------------------------------------------
 // Local deterministic thesis generator (no API key required)
@@ -228,7 +228,7 @@ export function buildThesisAiFn(
   const localFn = buildLocalThesisAiFn();
 
   return async (prompt: string, opts?: AICallOptions): Promise<string> => {
-    // Gemini -> Groq -> in-browser local model. An exhausted quota on one
+    // Gemini -> Groq -> MedGemma -> in-browser local model. An exhausted quota on one
     // provider never stops the thesis pipeline: the request is retried with
     // the next backup.
     //
@@ -237,12 +237,30 @@ export function buildThesisAiFn(
     // stall the pipeline); those prompts go straight to the deterministic
     // local generator instead.
     const isLongForm = prompt.length > 4000;
-    const order: AiProviderName[] = provider === "groq" ? ["groq", "gemini"] : ["gemini", "groq"];
-    if (!isLongForm) order.push("local");
-    const keys = {
-      gemini: provider === "gemini" ? apiKey : undefined,
-      groq: provider === "groq" ? apiKey : undefined,
-    };
+    let order: AiProviderName[];
+    const keys: AiKeys = {};
+
+    if (provider === "medgemma") {
+      // apiKey is expected to be JSON string: { endpoint: string, apiKey?: string }
+      let medgemmaConfig: { endpoint: string; apiKey?: string };
+      try {
+        medgemmaConfig = JSON.parse(apiKey);
+      } catch {
+        medgemmaConfig = { endpoint: apiKey }; // fallback: treat as raw endpoint
+      }
+      keys.medgemma = medgemmaConfig;
+      order = ["medgemma", "groq", "gemini"];
+      if (!isLongForm) order.push("local");
+    } else if (provider === "groq") {
+      keys.groq = apiKey;
+      order = ["groq", "gemini", "medgemma"];
+      if (!isLongForm) order.push("local");
+    } else {
+      // gemini (default)
+      keys.gemini = apiKey;
+      order = ["gemini", "groq", "medgemma"];
+      if (!isLongForm) order.push("local");
+    }
 
     try {
       return await callAiWithFallback(prompt, opts, { order, keys });

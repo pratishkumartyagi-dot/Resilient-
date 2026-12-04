@@ -34,7 +34,7 @@ const SESSION_KEY = "thesis_generator_session";
 type Level = "research_paper" | "case_series" | "bachelor" | "master" | "phd";
 type Style = "apa" | "vancouver" | "ieee" | "mla" | "harvard";
 type Language = "en" | "es" | "fr" | "de" | "zh";
-type Provider = "gemini" | "groq" | "qwen" | "mlc";
+type Provider = "gemini" | "groq" | "medgemma" | "qwen" | "mlc";
 type Design = "rct" | "observational" | "case_series" | "review" | "other";
 
 const LEVELS: { value: Level; label: string }[] = [
@@ -64,6 +64,7 @@ const LANGUAGES: { value: Language; label: string }[] = [
 const PROVIDERS: { value: Provider; label: string }[] = [
   { value: "gemini", label: "Gemini" },
   { value: "groq", label: "Groq" },
+  { value: "medgemma", label: "MedGemma (medical AI)" },
   { value: "qwen", label: "Qwen" },
   { value: "mlc", label: "MLC-LLM (local)" },
 ];
@@ -93,6 +94,8 @@ function initialConfig(): ThesisGeneratorConfig {
 export default function ThesisGenerator() {
   const { state } = useApp();
   const apiKey = state.geminiApiKey || state.groqApiKey || "";
+  const medgemmaEndpoint = state.medgemmaEndpoint || "";
+  const medgemmaApiKey = state.medgemmaApiKey || "";
 
   const [config, setConfig] = useState<ThesisGeneratorConfig>(initialConfig());
   const [status, setStatus] = useState<"idle" | "generating" | "completed" | "error">("idle");
@@ -162,7 +165,19 @@ export default function ThesisGenerator() {
       return;
     }
 
-    const cfg = { ...config, apiKey: config.apiKey || apiKey };
+    // For MedGemma, the apiKey needs to be a JSON string with endpoint and optional apiKey
+    let effectiveApiKey = config.apiKey || apiKey;
+    if (config.provider === "medgemma") {
+      const endpoint = config.apiKey || medgemmaEndpoint;
+      const key = medgemmaApiKey;
+      if (!endpoint) {
+        setError("MedGemma endpoint not configured. Please add it in Settings.");
+        return;
+      }
+      effectiveApiKey = JSON.stringify({ endpoint, apiKey: key || undefined });
+    }
+
+    const cfg = { ...config, apiKey: effectiveApiKey };
     setConfig(cfg);
     setStatus("generating");
     setStage("initializing");
@@ -287,8 +302,21 @@ export default function ThesisGenerator() {
   const handleExpandChapter = async () => {
     if (!result || result.chapters.length === 0) return;
     setExpanding(-1);
+
+    // For MedGemma, construct the proper API key config
+    let expandApiKey = config.apiKey || apiKey;
+    if (config.provider === "medgemma") {
+      const endpoint = medgemmaEndpoint;
+      const key = medgemmaApiKey;
+      if (!endpoint) {
+        setError("MedGemma endpoint not configured. Please add it in Settings.");
+        return;
+      }
+      expandApiKey = JSON.stringify({ endpoint, apiKey: key || undefined });
+    }
+
     try {
-      const aiFn = buildThesisAiFn(config.provider, config.apiKey || apiKey, true);
+      const aiFn = buildThesisAiFn(config.provider, expandApiKey, true);
       const updatedChapters: any[] = [];
       let nextThesis = fullThesis;
       for (let i = 0; i < result.chapters.length; i++) {

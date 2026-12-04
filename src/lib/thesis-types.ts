@@ -9,7 +9,7 @@ export type ThesisStyle = "apa" | "vancouver" | "ieee" | "mla" | "harvard";
 
 export type ThesisLanguage = "en" | "es" | "fr" | "de" | "zh";
 
-export type ThesisProvider = "gemini" | "groq" | "qwen" | "mlc";
+export type ThesisProvider = "gemini" | "groq" | "medgemma" | "qwen" | "mlc";
 
 export type StudyDesign =
   | "rct"
