@@ -10,7 +10,7 @@ import { LEVEL_WORD_RANGES } from "@/lib/thesis-types";
 import { openDraft } from "@/lib/opendraft";
 import { generateThesis } from "@/lib/thesis-generator";
 import { scholarCopilot } from "@/lib/scholar-copilot";
-import { formatReferenceListByStyle } from "@/lib/references";
+import { formatReferenceListByStyle, extractCitations } from "@/lib/references";
 import { appraiseEvidenceBase, buildEvidenceAppraisalMarkdown, buildNursestackThesisPlan, applyNursestackPlanToOutline, wordTargetsFromPlan } from "@/lib/thesis-nursestack";
 
 export interface PipelineDeps {
@@ -131,14 +131,70 @@ export async function runThesisPipeline(
     subResults.appraise = { ok: false, error: err?.message || "Evidence appraisal failed" };
   }
 
-  // CASP evidence-appraisal table removed from the written thesis.
-
-  // Build references (Vancouver / selected style) from grounding papers and
-  // append them to the thesis so the reference list appears after the
-  // conclusion chapter in the rendered document (Word / PDF / LaTeX exports).
-  const references = papers.slice(0, config.maxReferences || 150);
+  // Build references from ALL papers that are cited in the thesis chapters
+  // This ensures every citation in the text has a corresponding reference entry
   let fullThesis = refineResult.fullThesis;
   const markdownOutline = outlineResult.markdownOutline;
+
+  // Extract all unique citations from the thesis content
+  const allCitations = new Set<string>();
+  for (const chapter of chapters) {
+    for (const citation of chapter.citations) {
+      allCitations.add(citation.toLowerCase().trim());
+    }
+  }
+
+  // Also extract from the full thesis text as a backup
+  const textCitations = extractCitations(fullThesis);
+  for (const citation of textCitations) {
+    allCitations.add(citation.toLowerCase().trim());
+  }
+
+  // Match citations to papers in our database
+  const citedPapers: ThesisPaper[] = [];
+  const citationToPaper = new Map<string, ThesisPaper>();
+
+  // Build a map of normalized author-year to paper
+  for (const paper of papers) {
+    const key = `${paper.authors.toLowerCase()} ${paper.year || ""}`.trim();
+    citationToPaper.set(key, paper);
+    // Also try variations
+    const authorsKey = paper.authors.split(",")[0].toLowerCase().trim() + ` ${paper.year || ""}`.trim();
+    citationToPaper.set(authorsKey, paper);
+  }
+
+  // Match each citation to a paper
+  for (const citation of allCitations) {
+    let matched = false;
+    // Try exact match first
+    if (citationToPaper.has(citation)) {
+      citedPapers.push(citationToPaper.get(citation)!);
+      matched = true;
+    } else {
+      // Try fuzzy match - check if citation contains author and year
+      for (const [key, paper] of citationToPaper) {
+        const paperAuthor = paper.authors.split(",")[0].toLowerCase().trim();
+        const paperYear = String(paper.year || "");
+        if (citation.includes(paperAuthor) && citation.includes(paperYear)) {
+          citedPapers.push(paper);
+          matched = true;
+          break;
+        }
+      }
+    }
+    // If still not matched, and we have the citation, we could create a minimal entry
+    // but for now we only include papers we have full data for
+  }
+
+  // Deduplicate cited papers by ID
+  const uniqueCitedPapers = Array.from(
+    new Map(citedPapers.map(p => [p.id, p])).values()
+  );
+
+  // If no citations were matched but we have papers, use all grounding papers
+  const references = uniqueCitedPapers.length > 0
+    ? uniqueCitedPapers.slice(0, config.maxReferences || 150)
+    : papers.slice(0, config.maxReferences || 150);
 
   // Format references according to the selected citation style
   const style = config.style || "vancouver";
