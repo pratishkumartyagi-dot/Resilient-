@@ -71,6 +71,17 @@ export interface SearchOptions {
   };
   /** Maximum number of papers per database (unlimited when not set). */
   maxPapers?: number;
+  /** Snowballing (citation chasing). When true, chase references/citations of
+   *  the retrieved papers to surface additional relevant records. */
+  snowball?: boolean;
+  /** Chase references (papers cited by results) — backward snowballing. */
+  snowballBackward?: boolean;
+  /** Chase citations (papers citing results) — forward snowballing. */
+  snowballForward?: boolean;
+  /** How many levels deep to chase (default 1). */
+  snowballDepth?: number;
+  /** Max references/citations to fetch per paper (default 20). */
+  snowballMaxPerPaper?: number;
 }
 
 const STUDY_TYPE_KEYWORDS: Record<string, string[]> = {
@@ -716,8 +727,22 @@ export function resolveEffectiveTerm(ctx: FetchContext): string {
   }
   // natural / keyword extract: PubMed gets the concept-aware MeSH term;
   // every other database gets a plain query it translates itself.
-  if (database.toLowerCase() === "pubmed") {
-    return buildConceptAwareTerm(query, opts);
+  // When queryMode is not specified, default to semantic search so retrieval
+  // matches on meaning (MeSH/ATM expansion) instead of exact keyword
+  // co-occurrence, which returned near-zero results for natural-language queries.
+  if (ctx.queryMode === undefined || ctx.queryMode === "natural") {
+    if (ctx.semanticSearch || database.toLowerCase() === "pubmed") {
+      if (database.toLowerCase() === "pubmed") {
+        return buildConceptAwareTerm(query, opts);
+      }
+      return query;
+    }
+    // Default to semantic: expand with MeSH/ATM, strip boolean operators.
+    const mesh = expandQueryWithMesh(query);
+    return (mesh.expandedQuery || query)
+      .replace(/\b(AND|OR|NOT)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim() || query;
   }
   return query;
 }
@@ -1684,6 +1709,148 @@ export async function fetchScienceDirectBrowserless(query: string, yearFrom?: st
   return capResults(papers, limit ?? UNLIMITED);
 }
 
+/* ----------------------- Snowballing (citation chasing) -------------- */
+
+/** Resolve a Paper to a Semantic Scholar paperId.
+ *  Semantic Scholar papers carry `id` of the form `s2-${paperId}`.
+ *  For other databases we look the paper up by DOI in the Semantic Scholar
+ *  Graph API so we can still chase its references/citations. */
+async function resolveSemanticScholarPaperId(paper: Paper): Promise<string | undefined> {
+  if (paper.id.startsWith("s2-")) {
+    return paper.id.slice(3);
+  }
+  if (paper.doi) {
+    try {
+      const apiKey = process.env.SEMANTIC_SCHOLAR_API_KEY;
+      const headers: Record<string, string> = {};
+      if (apiKey) headers["x-api-key"] = apiKey;
+      const data = await httpJson<any>(`https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(paper.doi)}?fields=paperId`, {
+        timeoutMs: 20000,
+        retries: 1,
+        headers,
+      });
+      if (data?.paperId) return data.paperId;
+    } catch {
+      /* not indexed by Semantic Scholar — skip snowballing for this paper */
+    }
+  }
+  return undefined;
+}
+
+/** Fetch the references of a Semantic Scholar paper (backward snowballing). */
+async function fetchSemanticScholarReferences(
+  paperId: string,
+  maxResults: number
+): Promise<Paper[]> {
+  const apiKey = process.env.SEMANTIC_SCHOLAR_API_KEY;
+  const headers: Record<string, string> = {};
+  if (apiKey) headers["x-api-key"] = apiKey;
+
+  const papers: Paper[] = [];
+  let offset = 0;
+  const pageSize = 100;
+  const fields = "title,authors,year,abstract,externalIds,venue,publicationDate";
+
+  while (papers.length < maxResults && offset < 1000) {
+    const limit = Math.min(pageSize, maxResults - papers.length);
+    const params = new URLSearchParams({ fields, limit: String(limit), offset: String(offset) });
+    const data = await httpJson<any>(`https://api.semanticscholar.org/graph/v1/paper/${paperId}/references?${params.toString()}`, {
+      timeoutMs: 30000,
+      retries: 2,
+      headers,
+    });
+    const batch: any[] = data.data || [];
+    if (batch.length === 0) break;
+
+    for (const entry of batch) {
+      const p = entry.citedPaper || entry;
+      if (!p || !p.title || p.title.length <= 5) continue;
+      const abstract = truncate(stripTags(p.abstract || ""));
+      const doi = p.externalIds?.DOI || "";
+      const year = typeof p.year === "number" ? p.year : parseInt((p.publicationDate || "").slice(0, 4)) || new Date().getFullYear();
+      papers.push({
+        id: `s2-${p.paperId || Math.random().toString(36).slice(2, 8)}`,
+        title: p.title,
+        authors: authorsFromList(p.authors || []).substring(0, 300),
+        journal: p.venue || "Semantic Scholar",
+        year,
+        doi,
+        abstract,
+        database: "Semantic Scholar (references)",
+        studyType: classifyStudyType(p.title, abstract),
+        selected: false,
+        url: doi ? `https://doi.org/${doi}` : `https://www.semanticscholar.org/paper/${p.paperId}`,
+        sourceBackend: "Semantic Scholar Graph API (references)",
+        sources: ["Semantic Scholar"],
+      });
+      if (papers.length >= maxResults) break;
+    }
+
+    if (batch.length < pageSize) break;
+    offset += pageSize;
+    await sleep(350);
+  }
+
+  return papers;
+}
+
+/** Fetch the citations of a Semantic Scholar paper (forward snowballing). */
+async function fetchSemanticScholarCitations(
+  paperId: string,
+  maxResults: number
+): Promise<Paper[]> {
+  const apiKey = process.env.SEMANTIC_SCHOLAR_API_KEY;
+  const headers: Record<string, string> = {};
+  if (apiKey) headers["x-api-key"] = apiKey;
+
+  const papers: Paper[] = [];
+  let offset = 0;
+  const pageSize = 100;
+  const fields = "title,authors,year,abstract,externalIds,venue,publicationDate";
+
+  while (papers.length < maxResults && offset < 1000) {
+    const limit = Math.min(pageSize, maxResults - papers.length);
+    const params = new URLSearchParams({ fields, limit: String(limit), offset: String(offset) });
+    const data = await httpJson<any>(`https://api.semanticscholar.org/graph/v1/paper/${paperId}/citations?${params.toString()}`, {
+      timeoutMs: 30000,
+      retries: 2,
+      headers,
+    });
+    const batch: any[] = data.data || [];
+    if (batch.length === 0) break;
+
+    for (const entry of batch) {
+      const p = entry.citingPaper || entry;
+      if (!p || !p.title || p.title.length <= 5) continue;
+      const abstract = truncate(stripTags(p.abstract || ""));
+      const doi = p.externalIds?.DOI || "";
+      const year = typeof p.year === "number" ? p.year : parseInt((p.publicationDate || "").slice(0, 4)) || new Date().getFullYear();
+      papers.push({
+        id: `s2-${p.paperId || Math.random().toString(36).slice(2, 8)}`,
+        title: p.title,
+        authors: authorsFromList(p.authors || []).substring(0, 300),
+        journal: p.venue || "Semantic Scholar",
+        year,
+        doi,
+        abstract,
+        database: "Semantic Scholar (citations)",
+        studyType: classifyStudyType(p.title, abstract),
+        selected: false,
+        url: doi ? `https://doi.org/${doi}` : `https://www.semanticscholar.org/paper/${p.paperId}`,
+        sourceBackend: "Semantic Scholar Graph API (citations)",
+        sources: ["Semantic Scholar"],
+      });
+      if (papers.length >= maxResults) break;
+    }
+
+    if (batch.length < pageSize) break;
+    offset += pageSize;
+    await sleep(350);
+  }
+
+  return papers;
+}
+
 /* ----------------------- ClinicalTrials.gov ------------------------ */
 
 export async function fetchClinicalTrialsGov(query: string, yearFrom?: string, yearTo?: string, studyType?: string, limit?: number): Promise<Paper[]> {
@@ -2168,8 +2335,51 @@ export async function searchDatabases(databases: string[], options: SearchOption
   const deduped = deduplicatePapers(collected);
   const dedupedCount = totalBeforeDedup - deduped.length;
 
+  // Snowballing: chase references (backward) and/or citations (forward) of the
+  // retrieved papers to surface additional relevant records. Semantic Scholar
+  // is the citation source since it exposes both /references and /citations.
+  let snowballed: Paper[] = deduped;
+  if (options.snowball && (options.snowballBackward || options.snowballForward)) {
+    const depth = options.snowballDepth ?? 1;
+    const maxPerPaper = options.snowballMaxPerPaper ?? 20;
+    let frontier = deduped.slice();
+    const seenIds = new Set(deduped.map((p) => p.id));
+    for (let level = 0; level < depth; level++) {
+      const next: Paper[] = [];
+      for (const paper of frontier) {
+        const paperId = await resolveSemanticScholarPaperId(paper);
+        if (!paperId) continue;
+        if (options.snowballBackward) {
+          const refs = await fetchSemanticScholarReferences(paperId, maxPerPaper);
+          for (const r of refs) {
+            if (!seenIds.has(r.id)) {
+              seenIds.add(r.id);
+              next.push(r);
+            }
+          }
+        }
+        if (options.snowballForward) {
+          const cites = await fetchSemanticScholarCitations(paperId, maxPerPaper);
+          for (const c of cites) {
+            if (!seenIds.has(c.id)) {
+              seenIds.add(c.id);
+              next.push(c);
+            }
+          }
+        }
+        // Respect upstream rate limits between papers.
+        await sleep(200);
+      }
+      if (next.length === 0) break;
+      snowballed = [...snowballed, ...next];
+      frontier = next;
+    }
+  }
+
+  const finalPapers = deduplicatePapers(snowballed);
+
   return {
-    papers: deduped,
+    papers: finalPapers,
     outcomes: outcomes.sort((a, b) => a.database.localeCompare(b.database)),
     totalBeforeDedup,
     dedupedCount,
@@ -2244,9 +2454,17 @@ export async function fetchRealPapers(
   databases: string[],
   yearFrom?: string,
   yearTo?: string,
-  studyType?: string
+  studyType?: string,
+  queryMode?: "boolean" | "semantic" | "natural" | "concept-blocks",
+  keywordExtract?: boolean,
+  semanticSearch?: boolean,
+  snowball?: boolean,
+  snowballBackward?: boolean,
+  snowballForward?: boolean,
+  snowballDepth?: number,
+  snowballMaxPerPaper?: number,
 ): Promise<Paper[]> {
-  const outcome = await searchDatabases(databases, { query, yearFrom, yearTo, studyType });
+  const outcome = await searchDatabases(databases, { query, yearFrom, yearTo, studyType, queryMode, keywordExtract, semanticSearch, snowball, snowballBackward, snowballForward, snowballDepth, snowballMaxPerPaper });
   return outcome.papers;
 }
 
@@ -2260,9 +2478,17 @@ export async function fetchRealPapersWithCounts(
   databases: string[],
   yearFrom?: string,
   yearTo?: string,
-  studyType?: string
+  studyType?: string,
+  queryMode?: "boolean" | "semantic" | "natural" | "concept-blocks",
+  keywordExtract?: boolean,
+  semanticSearch?: boolean,
+  snowball?: boolean,
+  snowballBackward?: boolean,
+  snowballForward?: boolean,
+  snowballDepth?: number,
+  snowballMaxPerPaper?: number,
 ): Promise<FetchRealPapersResult> {
-  const outcome = await searchDatabases(databases, { query, yearFrom, yearTo, studyType });
+  const outcome = await searchDatabases(databases, { query, yearFrom, yearTo, studyType, queryMode, keywordExtract, semanticSearch, snowball, snowballBackward, snowballForward, snowballDepth, snowballMaxPerPaper });
   return { papers: outcome.papers, dedupedCount: outcome.dedupedCount };
 }
 

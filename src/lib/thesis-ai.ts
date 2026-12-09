@@ -286,12 +286,18 @@ export async function searchThesisPapers(opts: ThesisSearchOptions): Promise<Pap
       "Semantic Scholar",
     ];
 
+  // Default to semantic search so retrieval matches on meaning (MeSH/ATM
+  // expansion) rather than exact keyword co-occurrence, which was returning
+  // near-zero results for natural-language queries.
   const { papers } = await fetchRealPapersWithCounts(
     opts.query,
     databases,
     opts.yearFrom?.toString(),
     opts.yearTo?.toString(),
     opts.studyDesign || undefined,
+    "semantic", // queryMode — semantic search by default
+    false, // keywordExtract — disabled in favour of semantic
+    true, // semanticSearch — enabled
   );
 
   return papers;
