@@ -18,6 +18,43 @@ export type StudyDesign =
   | "review"
   | "other";
 
+export type ThesisVisualType =
+  | "forest-plot"
+  | "funnel-plot"
+  | "risk-of-bias"
+  | "grade-profile"
+  | "prisma-flow"
+  | "network-meta"
+  | "dose-response"
+  | "conceptual-framework"
+  | "study-design-flowchart"
+  | "data-chart"
+  | "concept-diagram"
+  | "infographic"
+  | "academic-icons"
+  | "methods-wrap"
+  | "publication-panel"
+  | "thesis-figure-series";
+
+export interface ThesisVisual {
+  id: string;
+  chapterNumber: number;
+  sectionId?: string;
+  type: ThesisVisualType;
+  title: string;
+  description: string;
+  caption: string;
+  imageUrl: string;
+  editableSvgUrl?: string;
+  nanoBananaPromptId: string;
+  nanoBananaVariables: Record<string, string>;
+  capability: string;
+  aspectRatio: string;
+  resolution: string;
+  generatedAt: number;
+  metadata: any;
+}
+
 export interface ThesisPaper {
   id: string;
   title: string;
@@ -67,6 +104,7 @@ export interface ChapterFile {
   wordCount: number;
   citations: string[];
   argumentAudit: ArgumentAudit;
+  visuals?: ThesisVisual[];
 }
 
 export interface ThesisStageSubResult {
@@ -95,6 +133,7 @@ export interface ThesisPipelineResult {
     prose: boolean;
     refine: boolean;
     appraise: boolean;
+    visuals: boolean;
     complete: boolean;
   };
   subResults: {
@@ -102,6 +141,7 @@ export interface ThesisPipelineResult {
     prose: ThesisStageSubResult;
     refine: ThesisStageSubResult;
     appraise: ThesisStageSubResult;
+    visuals: ThesisStageSubResult;
   };
   /** NurseStack plan: methodology fit, PICO, chapter structure, appraisal plan. */
   nursestackPlan?: import("./thesis-nursestack").NursestackThesisPlan;
@@ -113,6 +153,8 @@ export interface ThesisPipelineResult {
   evidenceAppraisal?: import("./thesis-nursestack").EvidenceAppraisalRow[];
   /** Markdown section with the CASP appraisal of the evidence base. */
   evidenceAppraisalMarkdown?: string;
+  /** All generated visuals across chapters. */
+  visuals?: ThesisVisual[];
 }
 
 export interface ThesisGeneratorConfig {
@@ -131,6 +173,14 @@ export interface ThesisGeneratorConfig {
   minWordCount?: number;
   maxWordCount?: number;
   maxReferences?: number;
+  /** Enable Nano Banana 3 visual generation for figures/charts/diagrams */
+  generateVisuals?: boolean;
+  /** Specific visual types to generate (empty = auto-detect per chapter) */
+  visualTypes?: ThesisVisualType[];
+  /** Resolution for generated visuals */
+  visualResolution?: "4K" | "8K";
+  /** Color scheme for visuals (HEX values) */
+  visualColorScheme?: string;
   onProgress?: (stage: string, message: string) => void;
   aiFn: (prompt: string, opts?: { searchEnabled?: boolean; searchQuery?: string }) => Promise<string>;
 }
@@ -155,6 +205,10 @@ export const DEFAULT_CONFIG: Partial<ThesisGeneratorConfig> = {
   minWordCount: undefined,
   maxWordCount: undefined,
   maxReferences: 150,
+  generateVisuals: true,
+  visualTypes: [],
+  visualResolution: "4K",
+  visualColorScheme: "#0B2545, #E63946, #22C55E, #F97316, #7C3AED, #64748B, #F8F9FA",
 };
 
 export const LEVEL_WORD_RANGES: Record<ThesisLevel, { min: number; max: number }> = {
