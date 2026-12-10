@@ -34,6 +34,17 @@ interface LiteratureSearchRequestBody {
   };
   /** Maximum number of papers per database (unlimited when not set). */
   maxPapers?: number;
+  /** Snowballing (citation chasing). When true, chase references/citations of
+   *  the retrieved papers to surface additional relevant records. */
+  snowball?: boolean;
+  /** Chase references (papers cited by results) — backward snowballing. */
+  snowballBackward?: boolean;
+  /** Chase citations (papers citing results) — forward snowballing. */
+  snowballForward?: boolean;
+  /** How many levels deep to chase (default 1). */
+  snowballDepth?: number;
+  /** Max references/citations to fetch per paper (default 20). */
+  snowballMaxPerPaper?: number;
 }
 
 function corsHeaders() {
@@ -134,6 +145,11 @@ export async function POST(request: Request) {
       semanticSearch,
       conceptBlocks,
       maxPapers,
+      snowball: body.snowball,
+      snowballBackward: body.snowballBackward,
+      snowballForward: body.snowballForward,
+      snowballDepth: body.snowballDepth,
+      snowballMaxPerPaper: body.snowballMaxPerPaper,
     });
 
     const papers = outcome.papers;
