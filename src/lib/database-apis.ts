@@ -730,12 +730,9 @@ export function resolveEffectiveTerm(ctx: FetchContext): string {
   // When queryMode is not specified, default to semantic search so retrieval
   // matches on meaning (MeSH/ATM expansion) instead of exact keyword
   // co-occurrence, which returned near-zero results for natural-language queries.
-  if (ctx.queryMode === undefined || ctx.queryMode === "natural") {
-    if (ctx.semanticSearch || database.toLowerCase() === "pubmed") {
-      if (database.toLowerCase() === "pubmed") {
-        return buildConceptAwareTerm(query, opts);
-      }
-      return query;
+  if (ctx.queryMode === undefined || ctx.queryMode === "natural" || ctx.queryMode === "semantic") {
+    if (database.toLowerCase() === "pubmed") {
+      return buildConceptAwareTerm(query, opts);
     }
     // Default to semantic: expand with MeSH/ATM, strip boolean operators.
     const mesh = expandQueryWithMesh(query);
@@ -2365,7 +2362,7 @@ export async function searchDatabases(databases: string[], options: SearchOption
           }
         }
         // Respect upstream rate limits between papers.
-        await sleep(200);
+        await sleep(100);
       }
       if (next.length === 0) break;
       snowballed = [...snowballed, ...next];
