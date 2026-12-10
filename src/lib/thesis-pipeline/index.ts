@@ -5,6 +5,7 @@ import type {
   ThesisPaper,
   ChapterFile,
   ThesisStageSubResult,
+  ThesisVisual,
 } from "@/lib/thesis-types";
 import { LEVEL_WORD_RANGES } from "@/lib/thesis-types";
 import { openDraft } from "@/lib/opendraft";
@@ -12,6 +13,7 @@ import { generateThesis } from "@/lib/thesis-generator";
 import { scholarCopilot } from "@/lib/scholar-copilot";
 import { formatReferenceListByStyle } from "@/lib/references";
 import { appraiseEvidenceBase, buildEvidenceAppraisalMarkdown, buildNursestackThesisPlan, applyNursestackPlanToOutline, wordTargetsFromPlan } from "@/lib/thesis-nursestack";
+import { ThesisVisualGenerator } from "@/lib/thesis-visual-generator";
 
 export interface PipelineDeps {
   aiFn: (prompt: string, opts?: { searchEnabled?: boolean; searchQuery?: string }) => Promise<string>;
@@ -31,6 +33,7 @@ export async function runThesisPipeline(
     prose: { ok: false },
     refine: { ok: false },
     appraise: { ok: false },
+    visuals: { ok: false },
   };
 
   // Stage 0: NurseStack plan (methodology fit, PICO, chapter structure, appraisal plan)
@@ -131,6 +134,40 @@ export async function runThesisPipeline(
     subResults.appraise = { ok: false, error: err?.message || "Evidence appraisal failed" };
   }
 
+  // Stage 5: Nano Banana 3 visual generation (figures, charts, diagrams per chapter context)
+  let thesisVisuals: ThesisVisual[] = [];
+  if (config.generateVisuals) {
+    onProgress?.("visuals", "Planning visual content for chapters...");
+    const visualGenerator = new ThesisVisualGenerator({
+      topic: config.topic,
+      level: config.level,
+      studyDesign: config.studyDesign,
+      papers,
+      generateVisuals: true,
+      visualTypes: config.visualTypes,
+      visualResolution: config.visualResolution || "4K",
+      visualColorScheme: config.visualColorScheme || "#0B2545, #E63946, #22C55E, #F97316, #7C3AED, #64748B, #F8F9FA",
+      onProgress: (msg) => onProgress?.("visuals", msg),
+    });
+
+    thesisVisuals = await visualGenerator.generateVisualsForThesis(chapters.map(c => ({
+      number: c.chapterNumber,
+      title: c.chapterTitle,
+      sections: c.sections,
+      wordTarget: undefined,
+    })));
+
+    // Attach visuals to their chapters
+    chapters = chapters.map(ch => ({
+      ...ch,
+      visuals: thesisVisuals.filter(v => v.chapterNumber === ch.chapterNumber),
+    }));
+
+    subResults.visuals = { ok: thesisVisuals.length > 0, data: { count: thesisVisuals.length } };
+  } else {
+    subResults.visuals = { ok: true, data: { count: 0 } };
+  }
+
   // CASP evidence-appraisal table removed from the written thesis.
 
   // Build references (Vancouver / selected style) from grounding papers and
@@ -168,6 +205,7 @@ export async function runThesisPipeline(
     prose: subResults.prose.ok,
     refine: subResults.refine.ok,
     appraise: subResults.appraise.ok,
+    visuals: subResults.visuals.ok,
     complete: subResults.outline.ok && subResults.prose.ok && subResults.refine.ok,
   };
 
@@ -185,12 +223,14 @@ export async function runThesisPipeline(
       prose: subResults.prose,
       refine: subResults.refine,
       appraise: subResults.appraise,
+      visuals: subResults.visuals,
     },
     nursestackPlan,
     wordBudget: refineResult.wordBudget,
     wordBudgetMet: refineResult.wordBudgetMet,
     evidenceAppraisal,
     evidenceAppraisalMarkdown,
+    visuals: thesisVisuals,
   };
 }
 
@@ -217,6 +257,10 @@ export function buildDefaultConfig(partial: Partial<ThesisGeneratorConfig>): The
     minWordCount,
     maxWordCount,
     maxReferences: partial.maxReferences ?? 150,
+    generateVisuals: partial.generateVisuals ?? true,
+    visualTypes: partial.visualTypes ?? [],
+    visualResolution: partial.visualResolution ?? "4K",
+    visualColorScheme: partial.visualColorScheme ?? "#0B2545, #E63946, #22C55E, #F97316, #7C3AED, #64748B, #F8F9FA",
     onProgress: partial.onProgress,
     aiFn: partial.aiFn!,
   };

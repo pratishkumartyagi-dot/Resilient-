@@ -83,6 +83,7 @@ const EVIDENCE_SYNTHESIS_TOOL_CATEGORIES: EvidenceSynthesisTool["category"][] = 
 const FALLBACK_SR_DATABASES = [
   "PubMed",
   "Europe PMC",
+  "OpenAlex",
   "bioRxiv",
   "medRxiv",
   "Crossref",
@@ -394,8 +395,8 @@ export default function EvidenceSynthesisTab() {
   const [perDatabaseResults, setPerDatabaseResults] = useState<Array<{ database: string; status: string; count: number; error?: string }>>([]);
   const [citationValidationResults, setCitationValidationResults] = useState<Record<string, { valid: boolean; title?: string; message: string }>>({});
   const [showVerifiedOnly, setShowVerifiedOnly] = useState(false);
-  const [semanticSearch, setSemanticSearch] = useState(false);
-  const [keywordExtract, setKeywordExtract] = useState(true);
+  const [semanticSearch, setSemanticSearch] = useState(true);
+  const [keywordExtract, setKeywordExtract] = useState(false);
   const [conceptBlocksMode, setConceptBlocksMode] = useState(false);
   const [conceptA, setConceptA] = useState("");
   const [conceptB, setConceptB] = useState("");

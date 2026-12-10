@@ -25,6 +25,7 @@ const STUDY_TYPES = [
 const FALLBACK_DATABASES = [
   "PubMed",
   "Europe PMC",
+  "OpenAlex",
   "bioRxiv",
   "medRxiv",
   "Crossref",
@@ -97,8 +98,8 @@ export default function Step1Search() {
   const [citationCounts, setCitationCounts] = useState<{ verified: number; unverified: number; noDoi: number }>({ verified: 0, unverified: 0, noDoi: 0 });
   const [resultLimit, setResultLimit] = useState(200);
   const [searchBudget, setSearchBudget] = useState(30);
-  const [semanticSearch, setSemanticSearch] = useState(false);
-  const [keywordExtract, setKeywordExtract] = useState(true);
+  const [semanticSearch, setSemanticSearch] = useState(true);
+  const [keywordExtract, setKeywordExtract] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
   const [webFallbackBusy, setWebFallbackBusy] = useState(false);
 
