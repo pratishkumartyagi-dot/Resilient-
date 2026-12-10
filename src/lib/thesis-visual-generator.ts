@@ -259,7 +259,7 @@ export class ThesisVisualGenerator {
         description: plan.description,
         caption: `Figure ${plan.chapterNumber}. ${plan.title}`,
         imageUrl: result.imageUrl,
-        editableSvgUrl: result.imageUrl.replace(".png", ".svg"),
+        editableSvgUrl: result.imageUrl.replace(/\.[^.]+$/, ".svg"),
         nanoBananaPromptId: plan.nanoBananaPromptId,
         nanoBananaVariables: plan.nanoBananaVariables,
         capability: ACADEMIC_NANO_BANANA_PROMPTS[plan.nanoBananaPromptId]?.capability || "editable-svg-scene",
