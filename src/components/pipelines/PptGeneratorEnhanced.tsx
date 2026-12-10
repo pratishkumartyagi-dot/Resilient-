@@ -1799,5 +1799,3 @@ function buildMarkdownFromSlides(slides: SlideContent[], colorScheme: typeof PRE
 
   return markdown;
 }
-
-export default PptGeneratorEnhanced;
