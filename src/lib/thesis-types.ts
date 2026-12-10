@@ -205,7 +205,7 @@ export const DEFAULT_CONFIG: Partial<ThesisGeneratorConfig> = {
   minWordCount: undefined,
   maxWordCount: undefined,
   maxReferences: 150,
-  generateVisuals: true,
+  generateVisuals: false,
   visualTypes: [],
   visualResolution: "4K",
   visualColorScheme: "#0B2545, #E63946, #22C55E, #F97316, #7C3AED, #64748B, #F8F9FA",
