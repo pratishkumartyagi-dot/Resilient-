@@ -25,6 +25,7 @@ const STUDY_TYPES = [
 const FALLBACK_DATABASES = [
   "PubMed",
   "Europe PMC",
+  "OpenAlex",
   "bioRxiv",
   "medRxiv",
   "Crossref",
