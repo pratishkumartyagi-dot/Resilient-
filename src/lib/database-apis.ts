@@ -1294,7 +1294,7 @@ export async function fetchCrossref(query: string, yearFrom?: string, yearTo?: s
     const term = buildDatabaseSearch("Crossref", query).term;
     let data: any;
     if (isServer) {
-      const qs = new URLSearchParams({ query: term, rows: "100", cursor });
+      const qs = new URLSearchParams({ query: term, rows: "100", cursor, mailto: CONTACT_EMAIL });
       if (filters.length) qs.set("filter", filters.join(","));
       data = await httpJson<any>(`https://api.crossref.org/works?${qs.toString()}`, { timeoutMs: 30000, retries: 3 });
     } else {
@@ -1303,7 +1303,7 @@ export async function fetchCrossref(query: string, yearFrom?: string, yearTo?: s
         timeoutMs: 30000,
         retries: 3,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: term, rows: 100, cursor, filter: filters.length ? filters.join(",") : undefined }),
+        body: JSON.stringify({ query: term, rows: 100, cursor, filter: filters.length ? filters.join(",") : undefined, mailto: CONTACT_EMAIL }),
       });
     }
     const results = data.message?.items || [];
@@ -2050,10 +2050,7 @@ export const DATABASE_DEFINITIONS: DatabaseDefinition[] = [
     id: "OpenAlex",
     label: "OpenAlex",
     url: "https://openalex.org/",
-    description: "OpenAlex works index (uses OPENALEX_API_KEY when available)",
-    requiresKey: "OPENALEX_API_KEY",
-    keyHint: "Without a key the API answers HTTP 429 because the shared-IP daily budget is exhausted.",
-    rateLimitHint: "the shared-IP daily budget is exhausted; set OPENALEX_API_KEY in .env.local to lift the limit",
+    description: "OpenAlex works index (uses OPENALEX_API_KEY when available for higher rate limits)",
     search: (ctx) => fetchOpenAlex(ctx.query, ctx.yearFrom, ctx.yearTo, undefined, { limit: ctx.limit }),
   },  {
     id: "Europe PMC",
