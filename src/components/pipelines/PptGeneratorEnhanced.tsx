@@ -382,9 +382,9 @@ export default function PptGeneratorEnhanced() {
       return {
         id: `visual-${slide.id}-${Date.now()}`,
         promptId: slide.visualSuggestion.nanoBananaPromptId,
-        promptName: promptInfo.en.title,
+        promptName: slide.visualSuggestion.nanoBananaPromptId,
         imageUrl: result.imageUrl,
-        editableSvgUrl: result.imageUrl.replace(".png", ".svg"),
+        editableSvgUrl: result.imageUrl.replace(/\.[^.]+$/, ".svg"),
         variables: slide.visualSuggestion.nanoBananaVariables || {},
         capability: promptInfo.capability,
         aspectRatio: promptInfo.aspectRatio,
@@ -1404,7 +1404,7 @@ function EnhancedSlideCard({
                 {currentSlide.visualSuggestion.nanoBananaPromptId && (
                   <p className="text-[10px] text-yellow-300 mt-1 flex items-center gap-1">
                     <Wand2 size={10} />
-                    Nano Banana 3: {ACADEMIC_NANO_BANANA_PROMPTS[currentSlide.visualSuggestion.nanoBananaPromptId]?.en.title || "Custom visual"}
+                    Nano Banana 3: {ACADEMIC_NANO_BANANA_PROMPTS[currentSlide.visualSuggestion.nanoBananaPromptId]?.description || "Custom visual"}
                   </p>
                 )}
               </div>
